@@ -245,13 +245,15 @@ reset_stream(#socket_state{xml_stream = XMLStream,
 	    SocketData#socket_state{socket = Socket1}
     end.
 
-change_limits(#socket_state{xml_stream = undefined} = SocketData, _NewMaxStanzaSize, _NewMaxStanzaElements) ->
+change_limits(#socket_state{xml_stream = undefined, sockmod = SockMod, socket = Socket} = SocketData, NewMaxStanzaSize, NewMaxStanzaElements) ->
+    case erlang:function_exported(SockMod, change_limits, 3) of
+		true -> SockMod:change_limits(Socket, NewMaxStanzaSize, NewMaxStanzaElements);
+		false -> ok
+    end,
 	SocketData;
 change_limits(#socket_state{xml_stream = XMLStream} = SocketData, NewMaxStanzaSize, NewMaxStanzaElements) ->
     fxml_stream:change_limits(XMLStream, NewMaxStanzaSize, NewMaxStanzaElements),
-	SocketData#socket_state{max_stanza_size = NewMaxStanzaSize, max_stanza_elements = NewMaxStanzaElements};
-change_limits(SocketData, _, _) ->
-	SocketData.
+	SocketData#socket_state{max_stanza_size = NewMaxStanzaSize, max_stanza_elements = NewMaxStanzaElements}.
 
 -spec send_element(socket_state(), fxml:xmlel()) -> ok | {error, inet:posix()}.
 send_element(#socket_state{xml_stream = undefined} = SocketData, El) ->
