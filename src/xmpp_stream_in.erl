@@ -106,6 +106,8 @@
 -callback handle_auth_failure(binary(), binary(), binary(), state()) -> state().
 -callback handle_send(xmpp_element(), ok | {error, inet:posix()}, state()) -> state().
 -callback handle_recv(fxml:xmlel(), xmpp_element() | {error, term()}, state()) -> state().
+-callback handle_s2s_out(stanza() | fxml:xmlel(), binary(), state()) ->
+	{skip, state()} | {send, stanza() | fxml:xmlel(), state()}.
 -callback handle_timeout(state()) -> state().
 -callback get_password_fun(state()) -> fun().
 -callback get_password_fun(xmpp_sasl:mechanism(), state()) -> fun().
@@ -145,6 +147,7 @@
 		     handle_auth_failure/4,
 		     handle_send/3,
 		     handle_recv/3,
+		     handle_s2s_out/3,
 		     handle_timeout/1,
 		     get_password_fun/1,
 		     get_password_fun/2,
@@ -1716,7 +1719,44 @@ send_header(State, _) ->
     State.
 
 -spec send_pkt(state(), xmpp_element() | xmlel()) -> state().
+send_pkt(#{xmlns := ?NS_SERVER} = State, Pkt) ->
+	PacketTo = case Pkt of
+		#iq{from = #jid{}, to = #jid{lserver = To}} -> To;
+		#message{from = #jid{}, to = #jid{lserver = To}} -> To;
+		#presence{from = #jid{}, to = #jid{lserver = To}} -> To;
+		#xmlel{name = Name, attrs = Attrs} when Name == <<"iq">>; Name == <<"message">>; Name == <<"presence">> ->
+			case fxml:get_attr(<<"to">>, Attrs) of
+				{value, Jid} ->
+					try jid:decode(Jid) of
+						#jid{lserver = To} -> To
+					catch error:{bad_jid, _} -> skip
+					end;
+				_ -> skip
+			end;
+		_ -> false
+	end,
+	case PacketTo of
+		skip ->
+			State;
+		false ->
+			send_pkt_int(State, Pkt);
+		_ ->
+			% Make sure that S2S packets with 'from' do get sent back through s2s_out connection,
+			% as normally this is wrong thing to do
+			try callback(handle_s2s_out, Pkt, PacketTo, State) of
+				{send, Pkt2, State2} ->
+					send_pkt_int(State2, Pkt2);
+				{skip, State2} ->
+					State2
+			catch _:{?MODULE, undef} ->
+				send_pkt_int(State, Pkt)
+			end
+	end;
 send_pkt(State, Pkt) ->
+	send_pkt_int(State, Pkt).
+
+-spec send_pkt_int(state(), xmpp_element() | xmlel()) -> state().
+send_pkt_int(State, Pkt) ->
     Result = socket_send(State, Pkt),
     State1 = try callback(handle_send, Pkt, Result, State)
 	     catch _:{?MODULE, undef} -> State
