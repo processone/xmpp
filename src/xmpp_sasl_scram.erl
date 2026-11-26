@@ -78,9 +78,13 @@ format_error(incompatible_mechs) ->
     {'not-authorized', <<"Incompatible SCRAM methods">>}.
 
 mech_new(Mech, ChannelBindings, PlusDisabled, Mechs, _UAId, _Host, #{get_password := GetPassword}) ->
+    %% The mechanisms without -PLUS: the gs2 flag 'y' is a downgrade only
+    %% where the server has channel bindings to offer. A stream with none
+    %% (no TLS of its own, e.g. over WebSocket: none, or an empty map) must
+    %% accept it (RFC 5802, section 6).
     NCB = case ChannelBindings of
-	      #{} -> none;
-	      _ -> ChannelBindings
+	      #{} when map_size(ChannelBindings) > 0 -> none;
+	      _ -> not_available
 	  end,
     {Algo, CB} =
     case Mech of
@@ -347,3 +351,54 @@ tokens(B1, B2) ->
 	    maps:put(Id, Value, Acc);
 	   (_, _) -> error
 	end, #{}, binary:split(B1, B2, [global])).
+
+-ifdef(EUNIT).
+-include_lib("eunit/include/eunit.hrl").
+
+%% The gs2 flag 'y' (RFC 5802, section 6): the client can bind but thinks the
+%% server cannot. Accepted unless the server has channel bindings and
+%% offered the -PLUS mechanisms.
+gs2_flag_y_test_() ->
+    Bindings = #{<<"tls-exporter">> => <<"exporter">>},
+    [{Name, ?_assertEqual(Expected, login(<<"SCRAM-SHA-256">>, CB, PlusDisabled, <<"y,,">>))}
+     || {Name, CB, PlusDisabled, Expected} <-
+	    [{"no bindings set up (WebSocket)", none, false, ok},
+	     {"a socket that yields none", #{}, false, ok},
+	     {"an unencrypted stream", not_available, false, ok},
+	     {"bindings, -PLUS offered", Bindings, false, {error, bad_channel_binding}},
+	     {"bindings, -PLUS disabled", Bindings, true, ok}]].
+
+gs2_flag_n_test_() ->
+    [?_assertEqual(ok, login(<<"SCRAM-SHA-256">>, CB, false, <<"n,,">>))
+     || CB <- [none, #{}, not_available, #{<<"tls-exporter">> => <<"exporter">>}]].
+
+%% A whole SCRAM exchange with the given gs2 header.
+login(Mech, ChannelBindings, PlusDisabled, GS2Header) ->
+    Password = <<"pencil">>,
+    GetPassword = fun(<<"user">>) -> {Password, ?MODULE} end,
+    S2 = mech_new(Mech, ChannelBindings, PlusDisabled, undefined, undefined,
+		  <<"localhost">>, #{get_password => GetPassword}),
+    ClientFirstBare = <<"n=user,r=clientnonce">>,
+    case mech_step(S2, <<GS2Header/binary, ClientFirstBare/binary>>) of
+	{continue, ServerFirst, S4} ->
+	    #{$r := Nonce, $s := Salt, $i := Iter} = tokens(ServerFirst, <<",">>),
+	    Algo = S4#state.algo,
+	    SaltedPassword = scram:salted_password(Algo, Password, base64:decode(Salt),
+						   binary_to_integer(Iter)),
+	    ClientFinalNoProof = <<"c=", (base64:encode(GS2Header))/binary,
+				   ",r=", Nonce/binary>>,
+	    AuthMessage = <<ClientFirstBare/binary, ",", ServerFirst/binary, ",",
+			    ClientFinalNoProof/binary>>,
+	    ClientKey = scram:client_key(Algo, SaltedPassword),
+	    ClientSignature = scram:client_signature(
+				Algo, scram:stored_key(Algo, ClientKey), AuthMessage),
+	    Proof = scram:client_key_xor(ClientKey, ClientSignature),
+	    case mech_step(S4, <<ClientFinalNoProof/binary, ",p=",
+				 (base64:encode(Proof))/binary>>) of
+		{ok, _Props, _ServerFinal} -> ok;
+		Err -> Err
+	    end;
+	Err ->
+	    Err
+    end.
+-endif.
