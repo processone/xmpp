@@ -35,6 +35,7 @@
 	<<"urn:xmpp:features:rosterver">>).
 -define(NS_PRIVACY, <<"jabber:iq:privacy">>).
 -define(NS_BLOCKING, <<"urn:xmpp:blocking">>).
+-define(NS_BLOCKING_ERRORS, <<"urn:xmpp:blocking:errors">>).
 -define(NS_PRIVATE, <<"jabber:iq:private">>).
 -define(NS_VERSION, <<"jabber:iq:version">>).
 -define(NS_TIME, <<"urn:xmpp:time">>).
