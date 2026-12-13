@@ -18,8 +18,12 @@
 -module(xmpp_sasl).
 -author('alexey@process-one.net').
 
+-define(REGISTRY_KEY, {?MODULE, mechanisms}).
+
 -export([server_new/5, server_start/7, server_step/2,
-	 listmech/0, format_error/2]).
+	 listmech/0, format_error/2,
+	 register_mechanism/2, unregister_mechanism/1,
+	 registered_mechanisms/0]).
 
 %% TODO: write correct types for these callbacks
 -type get_password_fun() :: fun().
@@ -34,9 +38,7 @@
 
 -type mechanism() :: binary().
 -type mech_state() :: term().
--type sasl_module() :: xmpp_sasl_anonymous | xmpp_sasl_digest |
-		       xmpp_sasl_oauth | xmpp_sasl_plain |
-		       xmpp_sasl_scram.
+-type sasl_module() :: module().
 -type sasl_state() :: #sasl_state{}.
 -type sasl_property() :: {username, binary()} |
 			 {authzid, binary()} |
@@ -86,11 +88,53 @@ format_error(Mech, Reason) ->
 
 -spec listmech() -> [mechanism()].
 listmech() ->
-    [<<"ANONYMOUS">>,<<"DIGEST-MD5">>,<<"PLAIN">>,
-     <<"SCRAM-SHA-512-PLUS">>, <<"SCRAM-SHA-512">>,
-     <<"SCRAM-SHA-256-PLUS">>, <<"SCRAM-SHA-256">>,
-     <<"SCRAM-SHA-1-PLUS">>, <<"SCRAM-SHA-1">>,
-     <<"X-OAUTH2">>].
+    Builtin = [<<"ANONYMOUS">>,<<"DIGEST-MD5">>,<<"PLAIN">>,
+	       <<"SCRAM-SHA-512-PLUS">>, <<"SCRAM-SHA-512">>,
+	       <<"SCRAM-SHA-256-PLUS">>, <<"SCRAM-SHA-256">>,
+	       <<"SCRAM-SHA-1-PLUS">>, <<"SCRAM-SHA-1">>,
+	       <<"X-OAUTH2">>],
+    Registered = lists:sort(maps:keys(registered_mechanisms())),
+    Builtin ++ (Registered -- Builtin).
+
+%% @doc Registers an additional SASL mechanism, e.g. one supplied by the
+%% application embedding this library. The module must implement the
+%% xmpp_sasl callbacks.
+-spec register_mechanism(mechanism(), module()) -> ok | {error, term()}.
+register_mechanism(Mech, Mod) when is_binary(Mech), is_atom(Mod) ->
+    case code:ensure_loaded(Mod) of
+	{module, Mod} ->
+	    case erlang:function_exported(Mod, mech_new, 7) andalso
+		 erlang:function_exported(Mod, mech_step, 2) andalso
+		 erlang:function_exported(Mod, format_error, 1) of
+		true ->
+		    Registry = registered_mechanisms(),
+		    persistent_term:put(?REGISTRY_KEY, Registry#{Mech => Mod}),
+		    ok;
+		false ->
+		    {error, {invalid_mechanism_module, Mod}}
+	    end;
+	{error, Reason} ->
+	    {error, {module_not_found, Mod, Reason}}
+    end;
+register_mechanism(Mech, Mod) ->
+    {error, {badarg, Mech, Mod}}.
+
+%% @doc Removes a previously registered SASL mechanism.
+-spec unregister_mechanism(mechanism()) -> ok | {error, not_registered}.
+unregister_mechanism(Mech) when is_binary(Mech) ->
+    Registry = registered_mechanisms(),
+    case maps:is_key(Mech, Registry) of
+	true ->
+	    persistent_term:put(?REGISTRY_KEY, maps:remove(Mech, Registry)),
+	    ok;
+	false ->
+	    {error, not_registered}
+    end.
+
+%% @doc Returns the map of application-supplied SASL mechanisms.
+-spec registered_mechanisms() -> #{mechanism() => module()}.
+registered_mechanisms() ->
+    persistent_term:get(?REGISTRY_KEY, #{}).
 
 -spec server_new(binary(),
 		 get_password_fun(),
@@ -171,4 +215,4 @@ get_mod(<<"HT-SHA-256-ENDP">>) -> xmpp_sasl_fast;
 get_mod(<<"HT-SHA-256-UNIQ">>) -> xmpp_sasl_fast;
 get_mod(<<"HT-SHA-256-EXPR">>) -> xmpp_sasl_fast;
 
-get_mod(_) -> undefined.
+get_mod(Mech) -> maps:get(Mech, registered_mechanisms(), undefined).
