@@ -51,7 +51,7 @@ from release to release. The stable API will be denoted by `2.x` tag in the futu
 
 # Requirements
 
-You need at least Erlang OTP 19.0.
+You need at least Erlang OTP 25.0.
 
 # Compiling
 
