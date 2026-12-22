@@ -1,5 +1,7 @@
 # Version 1.14.0
 
+* Updating fast_tls to version 1.1.27.
+* Updating fast_xml to version 1.1.62.
 * Make encode() generate sub elements in declared order
 * Add namespaces for Group Chat Reporting
 * Update XEP-0377: Blocking Command Reports to version 0.4.1
