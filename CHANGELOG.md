@@ -1,3 +1,19 @@
+# Version 1.14.0
+
+* Make encode() generate sub elements in declared order
+* Add namespaces for Group Chat Reporting
+* Update XEP-0377: Blocking Command Reports to version 0.4.1
+* Improvements to SASL2 handling
+* Make fields in push summary optional
+* Add support for urn:xmpp:mam:2#extended
+* Allow to choose DNS resolver at runtime
+* Don't use CN, only subjectAltNames when performing cert validation
+* Offer SASL2 also to client's that don't provide username in initial request
+* Fix error handling logic in net DNS resolver
+* Add more namespaces from blocking  
+* Support runtime limits modification on more backends
+* Fix issue with some errors in s2s being sent on wrong s2s endpoint socket
+
 # Version 1.13.5
 
 * Updating fast_xml to version 1.1.61.
